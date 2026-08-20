@@ -102,6 +102,8 @@ target_sources(afv_native PRIVATE
 			${CMAKE_CURRENT_SOURCE_DIR}/src/audio/VHFFilterSource.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/src/audio/SimpleCompressorEffect.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/src/audio/RmsAgc.cpp
+			${CMAKE_CURRENT_SOURCE_DIR}/src/audio/Loudness.cpp
+			${CMAKE_CURRENT_SOURCE_DIR}/src/audio/LoudnessNormalizer.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/src/core/atcClient.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/src/core/atisClient.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/src/atcClientWrapper.cpp

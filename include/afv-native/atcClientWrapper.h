@@ -91,6 +91,15 @@ namespace afv_native::api {
         AFV_NATIVE_API void   SetAgcTargetDb(double targetDb);
         AFV_NATIVE_API double GetAgcTargetDb() const;
 
+        // Incoming levelling. 0 = off, 1 = automatic gain (RmsAgc, no added
+        // latency), 2 = loudness normalization (BS.1770, adds LatencyMs).
+        AFV_NATIVE_API void   SetLevellingMode(int mode);
+        AFV_NATIVE_API int    GetLevellingMode() const;
+        AFV_NATIVE_API void   SetNormalizerTargetLufs(double targetLufs);
+        AFV_NATIVE_API double GetNormalizerTargetLufs() const;
+        AFV_NATIVE_API void   SetNormalizerLatencyMs(double latencyMs);
+        AFV_NATIVE_API double GetNormalizerLatencyMs() const;
+
         AFV_NATIVE_API void StartAudio();
         AFV_NATIVE_API void StopAudio();
         AFV_NATIVE_API bool IsAudioRunning();

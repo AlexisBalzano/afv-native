@@ -517,6 +517,37 @@ void ATCClient::setEnableOutputEffects(bool enableEffects) {
     mATCRadioStack->setEnableOutputEffects(enableEffects);
 }
 
+void ATCClient::setLevellingMode(afv::ATCRadioSimulation::LevellingMode mode) {
+    if (mATCRadioStack) {
+        mATCRadioStack->setLevellingMode(mode);
+    }
+}
+
+afv::ATCRadioSimulation::LevellingMode ATCClient::getLevellingMode() const {
+    return mATCRadioStack ? mATCRadioStack->getLevellingMode()
+                          : afv::ATCRadioSimulation::LevellingMode::AutomaticGain;
+}
+
+void ATCClient::setNormalizerTargetLufs(double targetLufs) {
+    if (mATCRadioStack) {
+        mATCRadioStack->setNormalizerTargetLufs(targetLufs);
+    }
+}
+
+double ATCClient::getNormalizerTargetLufs() const {
+    return mATCRadioStack ? mATCRadioStack->getNormalizerTargetLufs() : -20.0;
+}
+
+void ATCClient::setNormalizerLatencyMs(double latencyMs) {
+    if (mATCRadioStack) {
+        mATCRadioStack->setNormalizerLatencyMs(latencyMs);
+    }
+}
+
+double ATCClient::getNormalizerLatencyMs() const {
+    return mATCRadioStack ? mATCRadioStack->getNormalizerLatencyMs() : 150.0;
+}
+
 void ATCClient::setEnableAgc(bool enableAgc) {
     if (mATCRadioStack) {
         mATCRadioStack->setEnableAgc(enableAgc);

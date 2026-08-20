@@ -289,6 +289,37 @@ void afv_native::api::atcClient::SetEnableOutputEffects(bool enableEffects) {
     client->setEnableOutputEffects(enableEffects);
 }
 
+void afv_native::api::atcClient::SetLevellingMode(int mode) {
+    std::lock_guard<std::recursive_mutex> lock(afvMutex);
+    // Clamped rather than trusted: the value crosses a C ABI from the host app.
+    if (mode < 0 || mode > 2) {
+        mode = 1;
+    }
+    client->setLevellingMode(static_cast<afv::ATCRadioSimulation::LevellingMode>(mode));
+}
+
+int afv_native::api::atcClient::GetLevellingMode() const {
+    return static_cast<int>(client->getLevellingMode());
+}
+
+void afv_native::api::atcClient::SetNormalizerTargetLufs(double targetLufs) {
+    std::lock_guard<std::recursive_mutex> lock(afvMutex);
+    client->setNormalizerTargetLufs(targetLufs);
+}
+
+double afv_native::api::atcClient::GetNormalizerTargetLufs() const {
+    return client->getNormalizerTargetLufs();
+}
+
+void afv_native::api::atcClient::SetNormalizerLatencyMs(double latencyMs) {
+    std::lock_guard<std::recursive_mutex> lock(afvMutex);
+    client->setNormalizerLatencyMs(latencyMs);
+}
+
+double afv_native::api::atcClient::GetNormalizerLatencyMs() const {
+    return client->getNormalizerLatencyMs();
+}
+
 void afv_native::api::atcClient::SetEnableAgc(bool enableAgc) {
     std::lock_guard<std::recursive_mutex> lock(afvMutex);
     client->setEnableAgc(enableAgc);

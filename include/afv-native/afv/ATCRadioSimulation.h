@@ -52,6 +52,7 @@
 #include "afv-native/audio/OutputMixer.h"
 #include "afv-native/audio/PinkNoiseGenerator.h"
 #include "afv-native/audio/RmsAgc.h"
+#include "afv-native/audio/LoudnessNormalizer.h"
 #include "afv-native/audio/SimpleCompressorEffect.h"
 #include "afv-native/audio/SineToneSource.h"
 #include "afv-native/audio/SpeexPreprocessor.h"
@@ -131,6 +132,17 @@ namespace afv_native { namespace afv {
         std::shared_ptr<RemoteVoiceSource> source;
         std::vector<dto::RxTransceiver>    transceivers;
         audio::RmsAgc                      agc;
+
+        // Held by shared_ptr so AtcCallsignMeta stays copyable, and because the
+        // normalizer has to be rebuilt whenever the latency budget changes.
+        std::shared_ptr<audio::LoudnessNormalizer> normalizer;
+
+        // The normalizer delays audio, so when a source goes inactive the tail
+        // of the transmission is still inside it. These track the active edge so
+        // the tail can be drained instead of being cut off mid-word.
+        bool        wasActive       = false;
+        std::size_t drainFramesLeft = 0;
+
         AtcCallsignMeta();
     };
 
@@ -146,6 +158,20 @@ namespace afv_native { namespace afv {
      */
     class ATCRadioSimulation: public std::enable_shared_from_this<ATCRadioSimulation>, public audio::ISampleSink, public ICompressedFrameSink {
       public:
+        /** Levelling applied to each incoming station stream before it is mixed.
+         *
+         * AutomaticGain is the historical RmsAgc: cheap and latency free, but
+         * it only equalises frame RMS, so two stations still land at noticeably
+         * different levels. LoudnessNormalization measures gated BS.1770
+         * loudness and matches transmissions properly, at the cost of the
+         * lookahead its estimate needs -- see setNormalizerLatencyMs.
+         */
+        enum class LevellingMode : std::uint8_t {
+            Off                   = 0,
+            AutomaticGain         = 1,
+            LoudnessNormalization = 2
+        };
+
         ATCRadioSimulation(std::shared_ptr<EffectResources> resources, cryptodto::UDPChannel *channel);
         virtual ~ATCRadioSimulation();
 
@@ -221,6 +247,19 @@ namespace afv_native { namespace afv {
         void   setAgcTargetDb(double targetDb);
         double getAgcTargetDb() const;
 
+        void          setLevellingMode(LevellingMode mode);
+        LevellingMode getLevellingMode() const;
+
+        // Programme loudness incoming transmissions are steered towards, LUFS.
+        void   setNormalizerTargetLufs(double targetLufs);
+        double getNormalizerTargetLufs() const;
+
+        // Total added latency budget. More lookahead means the loudness estimate
+        // behind the first syllable is better, so onsets are levelled more
+        // accurately; less means the audio arrives sooner.
+        void   setNormalizerLatencyMs(double latencyMs);
+        double getNormalizerLatencyMs() const;
+
         void setupDevices();
 
         void setOnHeadset(unsigned int radio, bool onHeadset);
@@ -287,6 +326,16 @@ namespace afv_native { namespace afv {
         bool   mDefaultBypassEffects   = false;
         bool   mDefaultEnableAgc       = true;
         double mDefaultAgcTargetDb     = -18.0;
+
+        LevellingMode mLevellingMode        = LevellingMode::AutomaticGain;
+        double        mNormalizerTargetLufs = -20.0;
+        double        mNormalizerLatencyMs  = 150.0;
+
+        // Builds a normalizer for one stream from the current settings.
+        std::shared_ptr<audio::LoudnessNormalizer> makeNormalizer() const;
+
+        // Applies the configured levelling to one decoded frame, in place.
+        void applyLevelling(AtcCallsignMeta &meta, audio::SampleType *buffer);
 
         std::shared_ptr<AtcOutputAudioDevice> mHeadsetDevice;
         std::shared_ptr<AtcOutputAudioDevice> mSpeakerDevice;

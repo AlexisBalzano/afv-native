@@ -433,17 +433,31 @@ audio::SourceStatus ATCRadioSimulation::getAudioFrame(audio::SampleType *bufferO
 
         std::map<void *, audio::SampleType[audio::frameSizeSamples]> sampleCache;
         for (auto &src: (onHeadset ? mHeadsetIncomingStreams : mSpeakerIncomingStreams)) {
-            if (src.second.source && src.second.source->isActive() &&
-                (sampleCache.find(src.second.source.get()) == sampleCache.end())) {
-                const auto rv = src.second.source->getAudioFrame(
-                    sampleCache[src.second.source.get()]);
-                if (rv != audio::SourceStatus::OK) {
-                    sampleCache.erase(src.second.source.get());
-                } else {
-                    src.second.agc.transformFrame(sampleCache[src.second.source.get()],
-                                                  sampleCache[src.second.source.get()]);
-                }
+            auto &meta = src.second;
+            if (!meta.source) {
+                continue;
             }
+
+            void      *key    = meta.source.get();
+            const bool active = meta.source->isActive();
+
+            if (active && (sampleCache.find(key) == sampleCache.end())) {
+                const auto rv = meta.source->getAudioFrame(sampleCache[key]);
+                if (rv != audio::SourceStatus::OK) {
+                    sampleCache.erase(key);
+                } else {
+                    applyLevelling(meta, sampleCache[key]);
+                }
+            } else if (!active && meta.drainFramesLeft > 0 && meta.normalizer &&
+                       (sampleCache.find(key) == sampleCache.end())) {
+                // The transmission has ended, but the normalizer delays audio, so
+                // its last frames are still inside the delay line. Push silence
+                // through to recover them rather than cutting the final word off.
+                meta.normalizer->flush(sampleCache[key], audio::frameSizeSamples);
+                --meta.drainFramesLeft;
+            }
+
+            meta.wasActive = active;
         }
 
         ::memset(state->mLeftMixingBuffer.data(), 0, sizeof(audio::SampleType) * audio::frameSizeSamples);
@@ -613,10 +627,12 @@ void ATCRadioSimulation::rxVoicePacket(const afv::dto::AudioRxOnTransceivers &pk
         if (isNewHeadset) {
             mHeadsetIncomingStreams[pkt.Callsign].agc.setEnabled(mDefaultEnableAgc);
             mHeadsetIncomingStreams[pkt.Callsign].agc.setTargetLevelDb(mDefaultAgcTargetDb);
+            mHeadsetIncomingStreams[pkt.Callsign].normalizer = makeNormalizer();
         }
         if (isNewSpeaker) {
             mSpeakerIncomingStreams[pkt.Callsign].agc.setEnabled(mDefaultEnableAgc);
             mSpeakerIncomingStreams[pkt.Callsign].agc.setTargetLevelDb(mDefaultAgcTargetDb);
+            mSpeakerIncomingStreams[pkt.Callsign].normalizer = makeNormalizer();
         }
     }
 }
@@ -859,6 +875,98 @@ void ATCRadioSimulation::setEnableAgc(bool enableAgc) {
 
 bool ATCRadioSimulation::getEnableAgc() const {
     return mDefaultEnableAgc;
+}
+
+std::shared_ptr<audio::LoudnessNormalizer> ATCRadioSimulation::makeNormalizer() const {
+    audio::NormalizerConfig cfg;
+    cfg.targetLufs     = mNormalizerTargetLufs;
+    cfg.totalLatencyMs = mNormalizerLatencyMs;
+    // The 60 dB default suits the offline test material. On live audio a boost
+    // that large hauls a noisy microphone's noise floor up to speech level
+    // between words, so the usable range is tightened here.
+    cfg.maxGainDb = 30.0;
+    return std::make_shared<audio::LoudnessNormalizer>(
+        static_cast<double>(audio::sampleRateHz), cfg);
+}
+
+void ATCRadioSimulation::applyLevelling(AtcCallsignMeta &meta, audio::SampleType *buffer) {
+    switch (mLevellingMode) {
+        case LevellingMode::Off:
+            break;
+
+        case LevellingMode::AutomaticGain:
+            meta.agc.transformFrame(buffer, buffer);
+            break;
+
+        case LevellingMode::LoudnessNormalization:
+            if (!meta.normalizer) {
+                meta.normalizer = makeNormalizer();
+            }
+            if (!meta.wasActive) {
+                // A new transmission from this station. Carrying over the gain it
+                // converged on last time gives the priming window a sensible
+                // starting point rather than unity.
+                meta.normalizer->startTransmission(true);
+                meta.drainFramesLeft =
+                    (meta.normalizer->latencySamples() + audio::frameSizeSamples - 1) /
+                    audio::frameSizeSamples;
+            }
+            meta.normalizer->process(buffer, buffer, audio::frameSizeSamples);
+            break;
+    }
+}
+
+void ATCRadioSimulation::setLevellingMode(LevellingMode mode) {
+    std::lock_guard<std::mutex> streamMapLock(mStreamMapLock);
+    mLevellingMode = mode;
+    // Keep the AGC's own switch in step, so the mode is the single source of
+    // truth rather than something that has to agree with setEnableAgc().
+    mDefaultEnableAgc = (mode == LevellingMode::AutomaticGain);
+    for (auto &[_, meta]: mHeadsetIncomingStreams) {
+        meta.agc.setEnabled(mDefaultEnableAgc);
+    }
+    for (auto &[_, meta]: mSpeakerIncomingStreams) {
+        meta.agc.setEnabled(mDefaultEnableAgc);
+    }
+    LOG("ATCRadioSimulation", "setLevellingMode: %i", static_cast<int>(mode));
+}
+
+ATCRadioSimulation::LevellingMode ATCRadioSimulation::getLevellingMode() const {
+    return mLevellingMode;
+}
+
+void ATCRadioSimulation::setNormalizerTargetLufs(double targetLufs) {
+    std::lock_guard<std::mutex> streamMapLock(mStreamMapLock);
+    mNormalizerTargetLufs = targetLufs;
+    // Rebuilt rather than mutated: NormalizerConfig is read once at construction.
+    for (auto &[_, meta]: mHeadsetIncomingStreams) {
+        meta.normalizer = makeNormalizer();
+    }
+    for (auto &[_, meta]: mSpeakerIncomingStreams) {
+        meta.normalizer = makeNormalizer();
+    }
+    LOG("ATCRadioSimulation", "setNormalizerTargetLufs: %f", targetLufs);
+}
+
+double ATCRadioSimulation::getNormalizerTargetLufs() const {
+    return mNormalizerTargetLufs;
+}
+
+void ATCRadioSimulation::setNormalizerLatencyMs(double latencyMs) {
+    std::lock_guard<std::mutex> streamMapLock(mStreamMapLock);
+    mNormalizerLatencyMs = latencyMs;
+    // The latency budget sizes the delay line, so every stream needs a new one.
+    for (auto &[_, meta]: mHeadsetIncomingStreams) {
+        meta.normalizer = makeNormalizer();
+    }
+    for (auto &[_, meta]: mSpeakerIncomingStreams) {
+        meta.normalizer = makeNormalizer();
+    }
+    LOG("ATCRadioSimulation", "setNormalizerLatencyMs: %f", latencyMs);
+}
+
+double ATCRadioSimulation::getNormalizerLatencyMs() const {
+    return mNormalizerLatencyMs;
 }
 
 void ATCRadioSimulation::setAgcTargetDb(double targetDb) {

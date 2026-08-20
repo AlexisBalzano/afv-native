@@ -177,6 +177,15 @@ namespace afv_native {
         void   setEnableAgc(bool enableAgc);
         bool   getEnableAgc() const;
         void   setAgcTargetDb(double targetDb);
+
+        void setLevellingMode(afv::ATCRadioSimulation::LevellingMode mode);
+        afv::ATCRadioSimulation::LevellingMode getLevellingMode() const;
+
+        void   setNormalizerTargetLufs(double targetLufs);
+        double getNormalizerTargetLufs() const;
+
+        void   setNormalizerLatencyMs(double latencyMs);
+        double getNormalizerLatencyMs() const;
         double getAgcTargetDb() const;
 
         /** getStationAliases returns a vector of all the known station aliases.
